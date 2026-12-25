@@ -1,0 +1,78 @@
+name: Dawn Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Major.minor for a GitHub and Maven release. Leave empty for artifacts only.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install NDK r30
+        run: sdkmanager "ndk;30.0.16248370"
+      - name: Build and link WebGPU client
+        run: |
+          unset ANDROID_NDK_HOME
+          ./build.sh "${{ matrix.abi }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.abi }}
+          path: staging/${{ matrix.abi }}
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          path: staging
+      - name: Assemble Prefab AAR and jniLibs
+        env:
+          BASE_VERSION: ${{ inputs.version || '0.0' }}
+        run: |
+          version="$BASE_VERSION.$GITHUB_RUN_NUMBER"
+          ./package_aar.sh "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dawn-android
+          path: dist/
+          if-no-files-found: error
+      - name: Prepare Maven repository
+        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        run: |
+          mvn -B deploy:deploy-file -Durl="file://$PWD/maven" \
+            -DgroupId=space.celestia -DartifactId=dawn-android -Dversion="$VERSION" \
+            -Dpackaging=aar -Dfile=dist/dawn-android.aar
+      - uses: peaceiris/actions-gh-pages@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: maven
+          keep_files: true
+      - uses: softprops/action-gh-release@v2
+        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        with:
+          tag_name: ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*
+          fail_on_unmatched_files: true
