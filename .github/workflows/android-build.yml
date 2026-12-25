@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Install NDK r30
-        run: sdkmanager "ndk;30.0.16248370"
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"'
       - name: Build and link WebGPU client
         run: |
           unset ANDROID_NDK_HOME
